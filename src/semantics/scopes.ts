@@ -1,6 +1,6 @@
 import { sortedUnique, type Context } from '../types.js';
 import { effectiveTokens, type Clause } from '../language/clauses.js';
-import type { Token } from '../language/lexicon.js';
+import { unresolvedPerson, type Token } from '../language/lexicon.js';
 
 interface Scope {
     ids: string[];
@@ -12,23 +12,32 @@ export interface ScopeState {
     legs: Scope;
 }
 
+const personKinds = new Set(['traveler', 'pronoun']);
+
+function personId(token: Token): string {
+    return 'id' in token && token.id ? token.id : '';
+}
+
 function options(tokens: Token[], kind: 'traveler' | 'leg'): Scope | undefined {
-    const found = tokens.filter(token => token.kind === kind);
+    const found = tokens.filter(token => kind === 'traveler' ? personKinds.has(token.kind) : token.kind === kind);
     return found.length ? {
-        ids: sortedUnique(found.map(token => 'id' in token ? token.id : '')),
+        ids: sortedUnique(found.map(personId)),
         tokens: found,
     } : undefined;
 }
 
 export function defaults(context: Context): ScopeState {
     return {
-        travelers: { ids: context.travelers.length === 1 ? [context.travelers[0].id] : ['*'], tokens: [] },
+        travelers: {
+            ids: context.speaker ? [context.speaker]
+                : context.travelers.length === 1 ? [context.travelers[0].id] : ['*'],
+            tokens: [],
+        },
         legs: { ids: context.legs.length === 1 ? [context.legs[0].id] : ['*'], tokens: [] },
     };
 }
 
-export function clauseScope(clause: Clause, previous: ScopeState): ScopeState {
-    const tokens = effectiveTokens(clause);
+export function clauseScope(clause: Clause, previous: ScopeState, tokens: Token[] = effectiveTokens(clause)): ScopeState {
     return {
         travelers: options(tokens,'traveler') ?? previous.travelers,
         legs: options(tokens,'leg') ?? previous.legs,
@@ -37,16 +46,17 @@ export function clauseScope(clause: Clause, previous: ScopeState): ScopeState {
 
 function local(
     text: string, kind: 'traveler' | 'leg', clause: Clause, topic: Token,
-    inherited: Scope,
+    inherited: Scope, sourceTokens: Token[],
 ): Scope {
-    const scoped = effectiveTokens(clause).filter(token => token.kind === kind);
+    const matches = (token: Token) => kind === 'traveler' ? personKinds.has(token.kind) : token.kind === kind;
+    const scoped = sourceTokens.filter(matches);
     const before = scoped.filter(token => token.end <= topic.start);
     const latest = before.at(-1);
     if (!latest) {
         // A name after a preference can be another addressee in the same sentence.
         const trailing = scoped.find(token => token.start > topic.end);
         if (trailing && /^\s*(?:给|留给|让)\s*$/u.test(text.slice(topic.end, trailing.start)) && 'id' in trailing) {
-            return { ids: [trailing.id], tokens: [trailing] };
+            return { ids: [personId(trailing)], tokens: [trailing] };
         }
         return inherited;
     }
@@ -61,23 +71,26 @@ function local(
         edge = prior.start;
     }
     return {
-        ids: sortedUnique(group.map(token => 'id' in token ? token.id : '')),
+        ids: sortedUnique(group.map(personId)),
         tokens: group,
     };
 }
 
-export function topicScope(text: string, clause: Clause, topic: Token, inherited: ScopeState): ScopeState {
+export function topicScope(text: string, clause: Clause, topic: Token, inherited: ScopeState,
+    sourceTokens: Token[] = effectiveTokens(clause)): ScopeState {
     return {
-        travelers: local(text, 'traveler', clause, topic, inherited.travelers),
-        legs: local(text, 'leg', clause, topic, inherited.legs),
+        travelers: local(text, 'traveler', clause, topic, inherited.travelers, sourceTokens),
+        legs: local(text, 'leg', clause, topic, inherited.legs, sourceTokens),
     };
 }
 
 export function targetIds(context: Context, ids: string[], kind: 'travelers' | 'legs') {
-    if (!ids.includes('*')) {
-        return ids;
-    }
-    return context[kind].length ? sortedUnique(context[kind].map(item => item.id)) : ['*'];
+    const unresolved = ids.filter(id => id === unresolvedPerson);
+    const wildcard = ids.includes('*')
+        ? (context[kind].length ? sortedUnique(context[kind].map(item => item.id)) : ['*'])
+        : [];
+    const concrete = ids.filter(id => id !== '*' && id !== unresolvedPerson);
+    return sortedUnique([...concrete, ...wildcard, ...unresolved]);
 }
 
 export function slotKey(topic: string, traveler: string, leg: string): string {

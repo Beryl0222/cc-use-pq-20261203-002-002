@@ -65,7 +65,7 @@ function bounds(raw: unknown): Boundaries {
 export function previewBatch(state: State,data: field.Input) {
     const policy = version(state,data.version);
     const items = messages(data.messages).map(item => {
-        const analysis = interpret(item.text,policy,item.context);
+        const analysis = interpret(item.text,policy,item.context,state);
         return {id:item.id,analysis,disposition:triage(analysis,item.context)};
     });
     return {policy:policy.version,items,summary:summarizeTriage(items)};
@@ -92,7 +92,9 @@ export function caseTriage(state: State,id: string) {
     return {
         revision:revision.number,
         policy:revision.analysis.policyVersion,
-        ...triage(revision.analysis,revision.context,revision.reviews.map(item => item.key)),
+        ...triage(revision.analysis,revision.context,
+            revision.reviews.map(item => item.key),
+            revision.verifications.map(item => item.id)),
     };
 }
 

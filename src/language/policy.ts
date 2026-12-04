@@ -14,7 +14,7 @@ export interface CueTerm {
     direction: 'before' | 'after' | 'either';
 }
 
-export const connectorKinds = ['fallback', 'replace', 'contrast', 'report', 'negative-prefix'] as const;
+export const connectorKinds = ['fallback', 'replace', 'contrast', 'report', 'negative-prefix', 'question-mark'] as const;
 export type ConnectorKind = typeof connectorKinds[number];
 
 export interface Connector {
@@ -33,7 +33,7 @@ export interface Policy {
 const definitions: Record<Topic, string[]> = {
     quiet: ['静音车厢', '安静车厢', '静音席', '静音', '安静点'],
     window: ['靠窗座位', '靠窗', '窗边', '窗旁'],
-    aisle: ['靠过道', '过道边', '走道座位', '走道边'],
+    aisle: ['靠过道', '过道边', '走道座位', '走道边', '过道'],
     adjacent: ['相邻座位', '坐一起', '挨着坐', '连座'],
     accessible: ['无障碍席', '轮椅位', '无障碍座'],
     forward: ['顺行座位', '朝前坐', '顺着车头'],
@@ -51,8 +51,8 @@ export const basePolicy: Policy = {
         { word: '普通车厢', topic: 'quiet', implied: 'avoid' },
     ],
     cues: [
-        ...terms(['请不要', '千万别', '明确不要', '不接受', '不能安排'], 'avoid', 'strong', 'before'),
-        ...terms(['不要', '别给', '尽量别', '不想要', '不选', '不用给'], 'avoid', 'request', 'before'),
+        ...terms(['请不要', '千万别', '明确不要', '不接受', '不能安排', '别进', '别安排'], 'avoid', 'strong', 'before'),
+        ...terms(['不要', '别给', '别', '尽量别', '不想要', '不选', '不用给'], 'avoid', 'request', 'before'),
         ...terms(['希望', '想要', '倾向', '比较想', '尽量安排', '优先'], 'favor', 'request', 'before'),
         ...terms(['只要', '必须要', '请务必', '一定要'], 'favor', 'strong', 'before'),
         ...terms(['也可以', '也行', '可以接受', '也能接受'], 'favor', 'flexible', 'either'),
@@ -66,8 +66,12 @@ export const basePolicy: Policy = {
         ...['改成', '改为', '更正一下', '还是选', '我改主意了'].map(word =>
             ({ word, kind: 'replace' as const })),
         ...['但是', '不过', '而', '只是'].map(word => ({ word, kind: 'contrast' as const })),
-        ...['新闻里说', '页面写着', '客服说', '别人说', '公告写着'].map(word => ({ word, kind: 'report' as const })),
+        ...['新闻里说', '页面写着', '客服说', '别人说', '公告写着',
+            '托我说', '托我转告', '托我转达', '让我转告', '让我转达',
+            '帮我转告', '帮我转达', '转告我说', '转达说', '转述',
+            '听说', '据说', '觉得', '认为'].map(word => ({ word, kind: 'report' as const })),
         ...['不是', '并非', '不一定'].map(word => ({ word, kind: 'negative-prefix' as const })),
+        ...['是不是', '是否', '有没有', '要不要'].map(word => ({ word, kind: 'question-mark' as const })),
     ],
     distance: 13,
 };

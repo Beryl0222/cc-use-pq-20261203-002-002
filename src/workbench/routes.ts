@@ -2,7 +2,8 @@ import { absent, conflict, own, Problem } from '../types.js';
 import { interpret } from '../semantics/interpret.js';
 import { scoreSamples } from '../semantics/sample-metrics.js';
 import { compare } from '../semantics/comparison.js';
-import { addRevision, caseById, current, handoff, openReview, review } from './cases.js';
+import { acknowledge, addRevision, caseById, current, handoff, openCaseView, openReview, resolveVerification, review } from './cases.js';
+import { registerDelegation, revokeDelegation, listDelegations } from './delegations.js';
 import type { Actor, Repository, State } from './state.js';
 import * as field from './fields.js';
 import { caseTriage, checkPolicy, inspectCoverage, previewBatch, reconcileAnnotations } from './analysis-routes.js';
@@ -73,7 +74,7 @@ export const routes: Route[] = [
     },
     {
         method:'POST',pattern:/^\/analyze$/,name:'preview_analysis',readOnly:true,
-        execute: ({state,data}) => interpret(bodyText(data),chosen(state,data.version),field.context(data.context)),
+        execute: ({state,data}) => interpret(bodyText(data),chosen(state,data.version),field.context(data.context),state),
     },
     {
         method:'POST',pattern:/^\/compare$/,name:'compare_analysis',readOnly:true,
@@ -81,7 +82,7 @@ export const routes: Route[] = [
             requireRole(actor,'auditor','editor','agent');
             const text = bodyText(data);
             const context = field.context(data.context);
-            return compare(interpret(text,chosen(state,data.from),context),interpret(text,chosen(state,data.to),context));
+            return compare(interpret(text,chosen(state,data.from),context,state),interpret(text,chosen(state,data.to),context,state));
         },
     },
     {
@@ -119,9 +120,10 @@ export const routes: Route[] = [
             if (own(state.cases,id)) {
                 conflict('case_exists','工单编号已使用');
             }
+            const context = field.context(data.context);
             const opened = { id,revisions:[],deliveries:[] };
             state.cases[id] = opened;
-            addRevision(opened,bodyText(data),field.context(data.context),policy(state),actor.id);
+            addRevision(opened,bodyText(data),context,policy(state),state,actor.id);
             return opened;
         },
     },
@@ -132,7 +134,7 @@ export const routes: Route[] = [
             const item = caseById(state.cases,ids[0]);
             const base = current(item,field.revision(data.expected));
             const context = data.context === undefined ? base.context : field.context(data.context);
-            return addRevision(item,bodyText(data),context,policy(state),actor.id);
+            return addRevision(item,bodyText(data),context,policy(state),state,actor.id);
         },
     },
     {
@@ -147,15 +149,41 @@ export const routes: Route[] = [
                 candidate:field.optional(data.candidate,v => field.id(v,'候选')),
                 polarity:field.optional(data.polarity,field.polarity),
                 evidence:field.optional(data.evidence,field.evidence),
-            },actor.id);
+            },actor.id,state);
+        },
+    },
+    {
+        method:'POST',pattern:/^\/cases\/([^/]+)\/verifications$/,name:'verify_attribution',
+        execute: ({state,actor,data,ids}) => {
+            requireRole(actor,'agent');
+            const version = current(caseById(state.cases,ids[0]),field.revision(data.expected));
+            return resolveVerification(version,{
+                id:field.id(data.verification,'核实待办编号'),
+                action:field.select(data.action,'核实处理',['verified','dismissed']),
+                candidate:field.id(data.candidate,'候选编号'),
+                reason:field.text(data.reason,'核实原因',500),
+            },actor.id,state);
         },
     },
     {
         method:'POST',pattern:/^\/cases\/([^/]+)\/handoffs$/,name:'handoff_preference',
         execute: ({state,actor,data,ids}) => {
             requireRole(actor,'agent');
-            return handoff(caseById(state.cases,ids[0]),field.revision(data.expected),field.id(data.id,'交接编号'),actor.id);
+            return handoff(caseById(state.cases,ids[0]),field.revision(data.expected),
+                field.id(data.id,'交接编号'),actor.id,state);
         },
+    },
+    {
+        method:'POST',pattern:/^\/cases\/([^/]+)\/handoffs\/([^/]+)\/acknowledge$/,name:'acknowledge_handoff',
+        execute: ({state,actor,data,ids}) => {
+            requireRole(actor,'agent');
+            const record = caseById(state.cases,ids[0]);
+            return acknowledge(record,ids[1],actor.id);
+        },
+    },
+    {
+        method:'GET',pattern:/^\/cases\/([^/]+)\/work$/,name:'open_case_work',
+        execute: ({state,ids}) => openCaseView(caseById(state.cases,ids[0]),state),
     },
     {
         method:'GET',pattern:/^\/cases\/([^/]+)$/,name:'read_case',
@@ -176,7 +204,28 @@ export const routes: Route[] = [
             const original = current(caseById(state.cases,ids[0]));
             const version = params.get('version');
             const candidate = chosen(state,version ?? undefined);
-            return compare(original.analysis,interpret(original.text,candidate,original.context));
+            return compare(original.analysis,interpret(original.text,candidate,original.context,state));
+        },
+    },
+    {
+        method:'GET',pattern:/^\/delegations$/,name:'list_delegations',
+        execute: ({state}) => listDelegations(state),
+    },
+    {
+        method:'POST',pattern:/^\/delegations$/,name:'register_delegation',
+        execute: ({state,actor,data}) => {
+            requireRole(actor,'agent');
+            const context = field.context(data.context);
+            const input = field.delegationInput(data, context);
+            return registerDelegation(state, input, actor.id, Date.now());
+        },
+    },
+    {
+        method:'POST',pattern:/^\/delegations\/([^/]+)\/revoke$/,name:'revoke_delegation',
+        execute: ({state,actor,data,ids}) => {
+            requireRole(actor,'agent');
+            const reason = field.text(data.reason,'撤销原因',500);
+            return revokeDelegation(state, state.cases, ids[0], reason, Date.now());
         },
     },
     {

@@ -67,10 +67,17 @@ export function context(value: unknown): Context {
         return { travelers: [],legs: [] };
     }
     const data = record(value);
-    return {
+    const parsed: Context = {
         travelers:list(data.travelers ?? [],'旅客范围',6,entity),
         legs:list(data.legs ?? [],'行程范围',6,entity),
     };
+    if (data.speaker !== undefined) {
+        parsed.speaker = id(data.speaker,'外层发话人编号');
+        if (!parsed.travelers.some(person => person.id === parsed.speaker)) {
+            invalid('speaker_unknown','外层发话人必须是已登记旅客之一');
+        }
+    }
+    return parsed;
 }
 
 export function evidence(value: unknown): Evidence {
@@ -150,6 +157,48 @@ export function decision(value: unknown) {
 
 export function polarity(value: unknown) {
     return select(value,'态度',polarities);
+}
+
+function scopedIds(value: unknown, label: string, known: string[]): string[] {
+    const ids = list(value,label,8,(item) => item === '*' ? '*' : id(item,label));
+    if (ids.includes('*') && ids.length > 1) {
+        invalid('scope_wildcard',label + '选择“全部”时不能再列具体项目');
+    }
+    const concrete = ids.filter(item => item !== '*');
+    if (concrete.some(item => !known.includes(item))) {
+        invalid('scope_unknown',label + '引用了没有登记的对象');
+    }
+    return ids;
+}
+
+export function delegationInput(data: Input, context: Context) {
+    const knownTravelers = context.travelers.map(person => person.id);
+    const knownLegs = context.legs.map(leg => leg.id);
+    const trustee = id(data.trustee,'受托方编号');
+    const principal = id(data.principal,'委托方编号');
+    if (!knownTravelers.includes(trustee) || !knownTravelers.includes(principal)) {
+        invalid('delegation_party','受托方与委托方必须都是已登记旅客');
+    }
+    if (trustee === principal) {
+        invalid('delegation_self','委托方与受托方不能是同一旅客');
+    }
+    const legIds = scopedIds(data.legs ?? ['*'],'授权行程',knownLegs);
+    const topicList = data.topics === undefined ? ['*']
+        : scopedIds(data.topics,'授权席位事项',topics);
+    if (!topicList.includes('*') && topicList.some(topic => !topics.includes(topic as never))) {
+        invalid('delegation_topic','授权席位事项不在支持的主题中');
+    }
+    const relayers = scopedIds(data.relayers ?? [],'转达中转人',knownTravelers)
+        .filter(item => item !== trustee && item !== principal);
+    return {
+        id: id(data.id,'委托编号'),
+        trustee,
+        principal,
+        legs: legIds,
+        topics: topicList,
+        relayers,
+        note: optional(data.note, v => text(v,'备注',300)),
+    };
 }
 
 export function query(params: URLSearchParams,key: string,fallback: number,min: number,max: number) {

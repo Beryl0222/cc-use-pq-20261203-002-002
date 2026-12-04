@@ -2,15 +2,19 @@ import { compareStrings, invalid, type Context, type Span } from '../types.js';
 import { literal } from './normalization.js';
 import type { Connector, CueTerm, Policy, TopicTerm } from './policy.js';
 
-export type TokenKind = 'topic' | 'cue' | 'connector' | 'traveler' | 'leg';
+export type TokenKind = 'topic' | 'cue' | 'connector' | 'traveler' | 'leg' | 'pronoun';
 
 export type Entry =
     | { kind: 'topic'; word: string; term: TopicTerm }
     | { kind: 'cue'; word: string; term: CueTerm }
     | { kind: 'connector'; word: string; term: Connector }
-    | { kind: 'traveler' | 'leg'; word: string; id: string };
+    | { kind: 'traveler' | 'leg'; word: string; id: string }
+    | { kind: 'pronoun'; word: string; person: 'first' | 'third'; id?: string };
 
 export type Token = Entry & Span;
+
+/** 无法核定到具体旅客的第三人称指代使用的占位编号。 */
+export const unresolvedPerson = '?person';
 
 interface Node {
     next: Map<string, Node>;
@@ -98,12 +102,27 @@ function aliasEntries(context: Context): Entry[] {
     return entries;
 }
 
+/** 人称代词。登记了外层发话人时，第一人称可解析到具体旅客；第三人称只标记为待核定。 */
+function pronounEntries(context: Context): Entry[] {
+    const entries: Entry[] = [];
+    if (context.speaker) {
+        for (const word of ['我自己', '我本人', '本人', '我']) {
+            entries.push({ kind: 'pronoun', word, person: 'first', id: context.speaker });
+        }
+    }
+    for (const word of ['他们', '她们', '他', '她']) {
+        entries.push({ kind: 'pronoun', word, person: 'third', id: unresolvedPerson });
+    }
+    return entries;
+}
+
 export function compile(policy: Policy, context: Context): Lexicon {
     const entries: Entry[] = [
         ...policy.topics.map(term => ({ kind: 'topic' as const, word: term.word, term })),
         ...policy.cues.map(term => ({ kind: 'cue' as const, word: term.word, term })),
         ...policy.connectors.map(term => ({ kind: 'connector' as const, word: term.word, term })),
         ...aliasEntries(context),
+        ...pronounEntries(context),
     ];
     return new Lexicon(entries.sort((a,b) => compareStrings(a.word,b.word)));
 }

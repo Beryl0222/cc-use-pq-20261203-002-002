@@ -3,12 +3,14 @@ import { dirname, join } from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import { basePolicy, validatePolicy, type Policy } from '../language/policy.js';
 import type { DeskCase } from './cases.js';
+import { emptyRegistry, type Delegation } from '../semantics/delegation.js';
 import { compareStrings, conflict } from '../types.js';
 
 export interface State {
     livePolicy: string;
     policies: Record<string, Policy>;
     cases: Record<string, DeskCase>;
+    delegations: Record<string, Delegation>;
 }
 
 export interface Actor {
@@ -47,7 +49,20 @@ export function hash(value: string): string {
 
 function blank(): Data {
     const policy = validatePolicy(basePolicy);
-    return { schema: 1, state: { livePolicy: policy.version, policies: { [policy.version]: policy }, cases: {} }, entries: [] };
+    return {
+        schema: 2,
+        state: { livePolicy: policy.version, policies: { [policy.version]: policy }, cases: {}, delegations: {} },
+        entries: [],
+    };
+}
+
+function migrate(document: Data): Data {
+    // schema 1 的工作台没有委托登记，补上空注册表即可继续使用。
+    if (document.schema === 1) {
+        document.schema = 2;
+        document.state.delegations = {};
+    }
+    return document;
 }
 
 function load(file: string): Data {
@@ -66,9 +81,13 @@ function load(file: string): Data {
         throw new Error('工单文件的完整性校验失败');
     }
     const document: Data = JSON.parse(json);
-    if (document.schema !== 1 || !document.state || !Array.isArray(document.entries)
+    if (![1,2].includes(document.schema) || !document.state || !Array.isArray(document.entries)
         || document.entries.some((item,index) => item.revision !== index + 1)) {
         throw new Error('工单文件格式不受支持');
+    }
+    migrate(document);
+    if (!document.state.delegations || typeof document.state.delegations !== 'object') {
+        document.state.delegations = {};
     }
     return document;
 }

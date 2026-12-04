@@ -49,9 +49,37 @@ try {
     assert.equal(result.lines.length,2);
     assert.deepEqual(result.lines.map((row: {polarity: string; topic: string}) => [row.topic,row.polarity]),
         [['quiet','avoid'],['window','favor']]);
+
+    // 代办场景：领队留言里既有受托转达，也有无法核实的传闻，还有本人要求。
+    const groupContext = {
+        travelers:[
+            {id:'zhong',aliases:['小钟']},
+            {id:'leader',aliases:['领队']},
+        ],
+        legs:[{id:'out',aliases:['去程']},{id:'back',aliases:['返程']}],
+        speaker:'leader',
+    };
+    await call('/delegations',{
+        id:'deleg-zhong',context:groupContext,
+        trustee:'leader',principal:'zhong',legs:['out'],topics:['quiet','window'],relayers:[],
+    });
+    const groupText = '小钟托我说去程别进静音车厢。小钟的同事觉得他会选靠窗。我自己返程靠过道。';
+    const groupCase = await call('/cases',{id:'desk-group',text:groupText,context:groupContext});
+    const verifications = groupCase.revisions[0].analysis.verifications;
+    assert.equal(verifications[0].code,'reference_unresolved');
+    const hearsay = groupCase.revisions[0].analysis.candidates
+        .find((candidate: {attribution?: {unresolved?: string}}) => candidate.attribution?.unresolved === '他');
+    await call('/cases/desk-group/verifications',{
+        expected:1,verification:verifications[0].id,action:'dismissed',
+        candidate:hearsay.id,reason:'同事说法无法核定，仅供参考',
+    });
+    const groupHandoff = await call('/cases/desk-group/handoffs',{id:'handoff-group',expected:1});
+    assert.deepEqual(groupHandoff.lines.map((row: {basis: {kind: string}; topic: string}) =>
+        [row.topic,row.basis.kind]),[['aisle','self'],['quiet','delegated']]);
     console.log(JSON.stringify({
         firstQuestion:first.questions[0].question,
         handoff:result,
+        delegationHandoff:groupHandoff,
     },null,2));
 } finally {
     server.closeAllConnections();

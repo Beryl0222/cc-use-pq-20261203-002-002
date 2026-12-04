@@ -62,12 +62,17 @@ export function inferSignal(text: string, clause: Clause, target: TopicToken, to
         && eligible(text, token, target, tokens, policy.distance));
     cues.sort((a, b) => gap(a,target) - gap(b,target) || b.end - b.start - (a.end - a.start) || a.start - b.start);
     const cue = cues[0];
-    if (clause.questioned) {
+    const questionMark = tokens.some(token => token.kind === 'connector' && token.term.kind === 'question-mark');
+    if (clause.questioned || questionMark) {
         return { polarity: 'unknown', strength: 'request', cue, modifiers: [], reason: 'question' };
     }
     if (!cue) {
         if (target.term.implied) {
             return { polarity: target.term.implied, strength: 'request', modifiers: [] };
+        }
+        // 席位位置类名词单独出现（如“我返程靠过道”）默认表达希望安排。
+        if (['window', 'aisle', 'adjacent', 'forward'].includes(target.term.topic)) {
+            return { polarity: 'favor', strength: 'request', modifiers: [], reason: 'seat_noun_default' };
         }
         return { polarity: 'unknown', strength: 'request', modifiers: [], reason: 'missing_cue' };
     }

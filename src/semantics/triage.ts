@@ -14,6 +14,7 @@ interface Disposition {
     phase: 'ready' | 'clarify' | 'edit' | 'empty';
     questions: Question[];
     structural: Analysis['notices'];
+    verifications: Analysis['verifications'];
     actionable: number;
     contextual: number;
 }
@@ -43,6 +44,21 @@ function language(item: Decision, candidates: Candidate[]): {code: string; quest
     if (item.reason === 'unclear_fallback') {
         return { code:'fallback_attitude',question:`第一选择没有余位时，对${name}是希望安排、希望避开，还是都可以？` };
     }
+    if (item.reason === 'question_only') {
+        return { code:'question_only',question:`这只是一句关于${name}的询问，需要旅客本人或有效委托给出明确意向后才能办理。` };
+    }
+    if (item.reason === 'reference_unresolved') {
+        return { code:'reference_unresolved',question:`转达里的人称指代无法核定，需要先核实谁对${name}提出了意向。` };
+    }
+    if (item.reason === 'party_unregistered') {
+        return { code:'party_unregistered',question:`发话人或意向提出人不在登记旅客内，需要先核实身份才能办理${name}。` };
+    }
+    if (item.reason === 'scope_not_authorized') {
+        return { code:'scope_not_authorized',question:`现有委托未覆盖这段行程或${name}事项，需要补充授权后才能代办。` };
+    }
+    if (item.reason === 'delegation_missing' || item.reason === 'chain_broken') {
+        return { code:'delegation_missing',question:`这条代转达缺少覆盖整条转达关系的有效委托，需要核实授权后才能办理${name}。` };
+    }
     const inferred = new Set(candidates.map(value => value.reason));
     if (inferred.has('nested_negation') || inferred.has('mixed_cues')) {
         return { code:'unclear_attitude',question:`请用一句话确认对${name}的实际要求。` };
@@ -70,12 +86,15 @@ function locate(decision: Decision, context: Context) {
     return labels.length ? '关于' + labels.join('在') + '：' : '';
 }
 
-export function triage(analysis: Analysis, context: Context, resolved: Iterable<string> = []): Disposition {
+export function triage(analysis: Analysis, context: Context,
+    resolved: Iterable<string> = [], resolvedVerifications: Iterable<string> = []): Disposition {
     const recognized = new Set(resolved);
+    const settledVerifications = new Set(resolvedVerifications);
     const structural = analysis.notices.filter(notice => editCodes.has(notice.code));
     const grouped = new Map<string,Question>();
     const actionable = analysis.decisions.filter(item => item.status === 'usable').length;
     const contextual = analysis.candidates.filter(item => item.source === 'context').length;
+    const verifications = analysis.verifications.filter(item => !settledVerifications.has(item.id));
     for (const item of analysis.decisions) {
         if (item.status !== 'review' || recognized.has(item.key)) {
             continue;
@@ -103,10 +122,12 @@ export function triage(analysis: Analysis, context: Context, resolved: Iterable<
     }
     const questions = [...grouped.values()].sort((a,b) => compareStrings(a.decisions[0],b.decisions[0]));
     const completed = analysis.decisions.some(item => recognized.has(item.key));
+    const needsClarification = questions.length || verifications.length;
     return {
-        phase:structural.length ? 'edit' : questions.length ? 'clarify' : actionable || completed ? 'ready' : 'empty',
+        phase:structural.length ? 'edit' : needsClarification ? 'clarify' : actionable || completed ? 'ready' : 'empty',
         questions,
         structural,
+        verifications,
         actionable,
         contextual,
     };
